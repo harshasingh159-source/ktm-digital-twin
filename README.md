@@ -62,6 +62,10 @@ The frontend runs on its own; the backend is optional. To use it, set `VITE_BACK
 
 ## Deploy
 
+The Vercel project is connected to this repository with `frontend/` as its root directory:
+every push to `main` deploys to production, and other branches and pull requests get preview
+URLs. To deploy by hand instead:
+
 ```bash
 cd frontend
 vercel deploy --prod
