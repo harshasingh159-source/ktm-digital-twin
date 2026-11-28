@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+// MapLibre works out its worker's filename at runtime, which the bundler can't see, so the
+// production build shipped without it (404) and vector tiles, terrain and labels never loaded.
+// Bundle the worker explicitly and hand MapLibre its URL.
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import './App.css';
 import { AQI_BANDS, AQI_NODES, LANDMARKS, VALLEY_VIEW, aqiBand, weatherLabel } from './data.js';
 import { telemetrySource, useTelemetry } from './useTelemetry.js';
@@ -9,6 +13,8 @@ import Timeline from './Timeline.jsx';
 import Search from './Search.jsx';
 import StreetHUD from './StreetHUD.jsx';
 import { useStreetView } from './street.js';
+
+maplibregl.setWorkerUrl(maplibreWorkerUrl);
 
 // A shared link (#zoom/lat/lng/bearing/pitch) skips the intro flight.
 const START_HASH = window.location.hash.length > 1 ? window.location.hash : null;
