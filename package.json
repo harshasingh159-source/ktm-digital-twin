@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "cesium": "^1.144.0",
+    "vite-plugin-cesium": "^1.2.23"
+  }
+}
