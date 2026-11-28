@@ -10,6 +10,11 @@ the valley's landmarks, with live weather and air quality streamed onto the map.
   with buildings from OpenFreeMap vector tiles extruded and coloured by height.
 - **Fly-to landmarks**: Dharahara, Thamel, Swayambhunath, Boudhanath, Pashupatinath,
   Patan Durbar Square and Bhaktapur, plus a whole-valley view and a camera orbit mode.
+- **Street view**: drop in anywhere and move at road level between the 3D buildings (WASD /
+  arrow keys, drag to look around, on-screen pad on phones). Click a road and the camera drives
+  along it on its own, following the road across tiles and junctions and naming the street.
+- **Place search**: find shops, temples, streets and neighbourhoods in the valley, fly there,
+  and open street view from the result's pin.
 - **Shareable views**: the camera position lives in the URL hash, so any view can be linked.
 - **Layer toggles**: 3D terrain, buildings and AQI markers. Click a building for its height.
 - **Live air quality**: US AQI, PM2.5 and PM10 for six points around the valley (Ratna Park,
@@ -32,6 +37,7 @@ the valley's landmarks, with live weather and air quality streamed onto the map.
 | Buildings | OpenStreetMap via OpenFreeMap |
 | Air quality | CAMS atmospheric model via [Open-Meteo Air Quality](https://open-meteo.com/en/docs/air-quality-api) |
 | Weather | [Open-Meteo](https://open-meteo.com) |
+| Place search | [Photon](https://photon.komoot.io) (OpenStreetMap geocoder by Komoot) |
 
 ## Stack
 

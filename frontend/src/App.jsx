@@ -6,9 +6,14 @@ import { AQI_BANDS, AQI_NODES, LANDMARKS, VALLEY_VIEW, aqiBand, weatherLabel } f
 import { telemetrySource, useTelemetry } from './useTelemetry.js';
 import { formatHour, relativeHours, useForecast } from './useForecast.js';
 import Timeline from './Timeline.jsx';
+import Search from './Search.jsx';
+import StreetHUD from './StreetHUD.jsx';
+import { useStreetView } from './street.js';
 
 // A shared link (#zoom/lat/lng/bearing/pitch) skips the intro flight.
 const START_HASH = window.location.hash.length > 1 ? window.location.hash : null;
+
+const ROAD_CLASSES = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'track', 'path'];
 
 const TERRAIN = { source: 'elevation-dem', exaggeration: 1.4 };
 
@@ -30,12 +35,21 @@ const STYLE = {
       maxzoom: 15,
       attribution: 'Terrain: AWS Terrain Tiles'
     },
+    // Same tiles as the terrain, but MapLibre renders hillshade better from its own source.
+    'hillshade-dem': {
+      type: 'raster-dem',
+      tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+      tileSize: 256,
+      encoding: 'terrarium',
+      maxzoom: 15
+    },
     openmaptiles: {
       type: 'vector',
       url: 'https://tiles.openfreemap.org/planet'
     }
   },
   terrain: TERRAIN,
+  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
   sky: {
     'sky-color': '#0b1f3a',
     'horizon-color': '#9fb8d6',
@@ -51,7 +65,7 @@ const STYLE = {
     {
       id: 'hillshade',
       type: 'hillshade',
-      source: 'elevation-dem',
+      source: 'hillshade-dem',
       maxzoom: 14,
       paint: { 'hillshade-exaggeration': 0.25, 'hillshade-shadow-color': '#0b1220', 'hillshade-highlight-color': '#ffffff' }
     },
@@ -75,6 +89,57 @@ const STYLE = {
         'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.5, 0.9],
         'fill-extrusion-vertical-gradient': true
       }
+    },
+    // Road network: shown in street view, where you click it to drive.
+    {
+      id: 'roads',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 13,
+      filter: ['all', ['==', ['geometry-type'], 'LineString'], ['in', ['get', 'class'], ['literal', ROAD_CLASSES]]],
+      layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': ['match', ['get', 'class'], ['motorway', 'trunk', 'primary'], '#fbbf24', ['secondary', 'tertiary'], '#fde68a', '#f8fafc'],
+        'line-opacity': 0.55,
+        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, 1, 18, 6, 20, 18]
+      }
+    },
+    {
+      id: 'roads-hit',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 13,
+      filter: ['all', ['==', ['geometry-type'], 'LineString'], ['in', ['get', 'class'], ['literal', ROAD_CLASSES]]],
+      layout: { visibility: 'none' },
+      paint: { 'line-opacity': 0, 'line-width': 22 }
+    },
+    {
+      id: 'road-names-hit',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation_name',
+      minzoom: 13,
+      layout: { visibility: 'none' },
+      paint: { 'line-opacity': 0, 'line-width': 10 }
+    },
+    {
+      id: 'road-names',
+      type: 'symbol',
+      source: 'openmaptiles',
+      'source-layer': 'transportation_name',
+      minzoom: 15.5,
+      layout: {
+        'symbol-placement': 'line',
+        'text-field': ['coalesce', ['get', 'name_en'], ['get', 'name:latin'], ['get', 'name']],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 15.5, 11, 19, 15],
+        'text-rotation-alignment': 'map',
+        'text-pitch-alignment': 'viewport',
+        'symbol-spacing': 320
+      },
+      paint: { 'text-color': '#f8fafc', 'text-halo-color': 'rgba(5,10,20,0.85)', 'text-halo-width': 1.6 }
     }
   ]
 };
@@ -95,6 +160,7 @@ export default function App() {
   const mapRef = useRef(null);
   const markersRef = useRef(new Map());
   const orbitRef = useRef(null);
+  const pinRef = useRef(null);
 
   const [ready, setReady] = useState(false);
   const [painted, setPainted] = useState(false);
@@ -105,6 +171,8 @@ export default function App() {
   const [, setTick] = useState(0);
   const { telemetry, live, error } = useTelemetry();
   const { forecast } = useForecast();
+  const street = useStreetView(mapRef, ready);
+  const streetMode = street.modeRef;
   const [hourIndex, setHourIndex] = useState(null); // null = live readings
   const [playing, setPlaying] = useState(false);
 
@@ -215,6 +283,7 @@ export default function App() {
     // Building info on click
     const popup = new maplibregl.Popup({ closeButton: false, offset: 8, className: 'twin-popup' });
     map.on('click', 'buildings', (e) => {
+      if (streetMode.current !== 'off') return;
       const f = e.features?.[0];
       if (!f) return;
       const h = f.properties.render_height;
@@ -223,16 +292,17 @@ export default function App() {
         .setHTML(`<b>Building</b><br>${h ? `~${Math.round(h)} m tall` : 'Height unknown'}`)
         .addTo(map);
     });
-    map.on('mouseenter', 'buildings', () => (map.getCanvas().style.cursor = 'pointer'));
-    map.on('mouseleave', 'buildings', () => (map.getCanvas().style.cursor = ''));
+    map.on('mouseenter', 'buildings', () => streetMode.current === 'off' && (map.getCanvas().style.cursor = 'pointer'));
+    map.on('mouseleave', 'buildings', () => streetMode.current === 'off' && (map.getCanvas().style.cursor = ''));
 
     mapRef.current = map;
+    if (import.meta.env.DEV) window.__twinMap = map; // handy for debugging in dev only
     return () => {
       if (orbitRef.current) cancelAnimationFrame(orbitRef.current);
       map.remove();
       mapRef.current = null;
     };
-  }, []);
+  }, [streetMode]);
 
   // Stop the orbit as soon as the user grabs the map
   useEffect(() => {
@@ -295,9 +365,16 @@ export default function App() {
     map.setTerrain(layers.terrain ? TERRAIN : null);
   }, [layers.buildings, layers.terrain, ready]);
 
+  // Entering street view stops the orbit and, on phones, tucks the panel away.
+  const prepStreet = () => {
+    stopOrbit();
+    if (window.matchMedia('(max-width: 640px)').matches) setPanelOpen(false);
+  };
+
   const fly = (opts, id = null) => {
     const map = mapRef.current;
     if (!map) return;
+    if (street.mode !== 'off') street.exit();
     stopOrbit();
     setActive(id);
     map.flyTo({ duration: 2600, essential: true, ...opts });
@@ -306,6 +383,37 @@ export default function App() {
 
   const flyToLandmark = (lm) =>
     fly({ center: lm.coords, zoom: lm.zoom ?? 16.5, pitch: lm.pitch, bearing: lm.bearing }, lm.id);
+
+  // Search result: fly there and drop a pin whose popup offers street view.
+  const onSearchPick = (r) => {
+    const map = mapRef.current;
+    if (!map) return;
+    pinRef.current?.remove();
+    const el = document.createElement('div');
+    el.className = 'pin';
+    const box = document.createElement('div');
+    const title = document.createElement('b');
+    title.textContent = r.name;
+    box.append(title);
+    if (r.detail) {
+      const d = document.createElement('small');
+      d.textContent = r.detail;
+      box.append(document.createElement('br'), d);
+    }
+    const btn = document.createElement('button');
+    btn.className = 'popup-action';
+    btn.textContent = 'Street view here';
+    btn.onclick = () => {
+      pinRef.current?.getPopup()?.remove();
+      prepStreet();
+      street.enterAt(r.coords);
+    };
+    box.append(btn);
+    const popup = new maplibregl.Popup({ offset: 30, className: 'twin-popup' }).setDOMContent(box);
+    pinRef.current = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat(r.coords).setPopup(popup).addTo(map);
+    fly({ center: r.coords, zoom: 17, pitch: 60 });
+    map.once('moveend', () => pinRef.current && !pinRef.current.getPopup().isOpen() && pinRef.current.togglePopup());
+  };
 
   const toggle = (key) => setLayers((l) => ({ ...l, [key]: !l[key] }));
 
@@ -316,7 +424,7 @@ export default function App() {
   const avgBand = aqiBand(avgAqi);
 
   return (
-    <div className="app">
+    <div className={`app ${panelOpen ? 'panel-open' : ''}`}>
       <div ref={containerRef} className="map" />
 
       {!painted && (
@@ -326,8 +434,19 @@ export default function App() {
         </div>
       )}
 
+      <StreetHUD street={street} />
+
+      {street.mode === 'off' && ready && (
+        <button className="street-fab" onClick={() => {
+            prepStreet();
+            street.startPick();
+          }} title="Explore at street level">
+          <span aria-hidden="true">🚶</span> Street view
+        </button>
+      )}
+
       {hour && (
-        <div className="time-banner" role="status">
+        <div className={`time-banner ${street.mode !== 'off' ? 'lowered' : ''}`} role="status">
           <span className={`tag ${hour.time > nowTime ? 'forecast' : 'past'}`}>
             {hour.time > nowTime ? 'Forecast' : 'Past'}
           </span>
@@ -353,6 +472,8 @@ export default function App() {
         </header>
 
         <div className="panel-body">
+          <Search onPick={onSearchPick} />
+
           <section className="conditions">
             <div className="cond">
               <span className="cond-icon">{wl.icon}</span>
@@ -473,7 +594,11 @@ export default function App() {
                 </label>
               ))}
             </div>
-            <button className={`orbit ${orbiting ? 'on' : ''}`} onClick={orbiting ? stopOrbit : startOrbit} disabled={!ready}>
+            <button
+              className={`orbit ${orbiting ? 'on' : ''}`}
+              onClick={orbiting ? stopOrbit : startOrbit}
+              disabled={!ready || street.mode !== 'off'}
+            >
               {orbiting ? '■ Stop orbit' : '⟳ Orbit camera'}
             </button>
           </section>
@@ -481,7 +606,8 @@ export default function App() {
           <footer className="foot">
             {telemetry?.lastUpdated && <>Updated {timeAgo(telemetry.lastUpdated)} · </>}
             US AQI from CAMS via{' '}
-            <a href="https://open-meteo.com" target="_blank" rel="noreferrer">Open-Meteo</a>
+            <a href="https://open-meteo.com" target="_blank" rel="noreferrer">Open-Meteo</a> · Search by{' '}
+            <a href="https://photon.komoot.io" target="_blank" rel="noreferrer">Photon</a>
             {telemetrySource === 'socket' && ' · via backend'}
           </footer>
         </div>
