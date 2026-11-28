@@ -277,8 +277,11 @@ export default function App() {
     };
     map.on('sourcedata', onData);
 
-    map.once('load', () => {
-      setPainted(true);
+    map.once('load', () => setPainted(true));
+
+    // 'load' waits for every tile out to the horizon, which in a steep 3D view can take a
+    // long time; the controls only need the style's layers to exist.
+    map.once('style.load', () => {
       setReady(true);
       if (!START_HASH) {
         // Small intro: drift from the valley overview down to the old city.
