@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './App.css';
-import { AQI_BANDS, LANDMARKS, VALLEY_VIEW, aqiBand, weatherLabel } from './data.js';
+import { AQI_BANDS, AQI_NODES, LANDMARKS, VALLEY_VIEW, aqiBand, weatherLabel } from './data.js';
 import { telemetrySource, useTelemetry } from './useTelemetry.js';
+import { formatHour, relativeHours, useForecast } from './useForecast.js';
+import Timeline from './Timeline.jsx';
 
 // A shared link (#zoom/lat/lng/bearing/pitch) skips the intro flight.
-const START_HASH = window.location.hash.length > 1;
+const START_HASH = window.location.hash.length > 1 ? window.location.hash : null;
 
 const TERRAIN = { source: 'elevation-dem', exaggeration: 1.4 };
 
@@ -91,7 +93,7 @@ function timeAgo(iso) {
 export default function App() {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
-  const markersRef = useRef([]);
+  const markersRef = useRef(new Map());
   const orbitRef = useRef(null);
 
   const [ready, setReady] = useState(false);
@@ -102,6 +104,49 @@ export default function App() {
   const [panelOpen, setPanelOpen] = useState(true);
   const [, setTick] = useState(0);
   const { telemetry, live, error } = useTelemetry();
+  const { forecast } = useForecast();
+  const [hourIndex, setHourIndex] = useState(null); // null = live readings
+  const [playing, setPlaying] = useState(false);
+
+  const nowIndex = forecast?.nowIndex ?? 0;
+  const hour = hourIndex != null ? forecast?.hours[hourIndex] : null;
+
+  // What the map and panel show: live readings, or the hour picked on the timeline.
+  const nodes = useMemo(() => {
+    if (!hour) return telemetry?.aqiNodes ?? [];
+    return AQI_NODES.map((node, i) => {
+      const h = hour.nodes[i];
+      return { ...node, aqi: h.aqi, pm25: h.pm25, pm10: h.pm10, category: aqiBand(h.aqi).label };
+    });
+  }, [hour, telemetry]);
+  const weather = hour ? hour.weather : telemetry?.weather;
+
+  const pickHour = useCallback(
+    (i) => {
+      setPlaying(false);
+      setHourIndex(i === nowIndex ? null : i);
+    },
+    [nowIndex]
+  );
+
+  // Play: step forward one hour at a time, then stop at the end of the forecast.
+  useEffect(() => {
+    if (!playing || !forecast) return;
+    const last = forecast.hours.length - 1;
+    const id = setInterval(() => {
+      setHourIndex((i) => {
+        const next = (i ?? forecast.nowIndex) + 1;
+        if (next >= last) setPlaying(false);
+        return Math.min(next, last);
+      });
+    }, 400);
+    return () => clearInterval(id);
+  }, [playing, forecast]);
+
+  const togglePlay = () => {
+    if (!playing && forecast && (hourIndex ?? nowIndex) >= forecast.hours.length - 1) setHourIndex(nowIndex);
+    setPlaying((p) => !p);
+  };
 
   // Re-render every minute so "x min ago" stays fresh
   useEffect(() => {
@@ -131,10 +176,15 @@ export default function App() {
 
   // Map setup
   useEffect(() => {
+    // map.remove() strips the hash from the URL, so a remount (React StrictMode in dev)
+    // would lose a shared view. Put the original back before the map reads it.
+    if (START_HASH && !window.location.hash) {
+      window.history.replaceState(window.history.state, '', START_HASH);
+    }
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: STYLE,
-      ...(START_HASH ? {} : VALLEY_VIEW),
+      ...VALLEY_VIEW, // fallback; a valid #hash overrides it
       maxPitch: 85,
       hash: true,
       attributionControl: { compact: true }
@@ -199,29 +249,43 @@ export default function App() {
     };
   }, [orbiting, stopOrbit]);
 
-  // AQI markers
+  // AQI markers: created once per node, then updated in place so open popups survive scrubbing
+  const hasNodes = nodes.length > 0;
   useEffect(() => {
     const map = mapRef.current;
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current = [];
-    if (!map || !layers.aqi || !telemetry?.aqiNodes?.length) return;
-
-    markersRef.current = telemetry.aqiNodes.map((node) => {
-      const band = aqiBand(node.aqi);
+    const markers = markersRef.current;
+    if (!map || !layers.aqi || !hasNodes) return;
+    AQI_NODES.forEach((node) => {
       const el = document.createElement('button');
       el.className = 'aqi-marker';
-      el.style.setProperty('--c', band.color);
-      el.textContent = node.aqi ?? '–';
-      el.setAttribute('aria-label', `${node.name}: AQI ${node.aqi ?? 'unknown'}, ${band.label}`);
-
-      const popup = new maplibregl.Popup({ offset: 18, className: 'twin-popup' }).setHTML(
-        `<b>${escapeHtml(node.name)}</b><br>` +
-          `<span class="dot" style="background:${band.color}"></span>US AQI ${node.aqi ?? 'n/a'} · ${escapeHtml(band.label)}` +
-          (node.pm25 != null ? `<br><small>PM2.5 ${node.pm25} µg/m³ · PM10 ${node.pm10} µg/m³</small>` : '')
-      );
-      return new maplibregl.Marker({ element: el }).setLngLat([node.lng, node.lat]).setPopup(popup).addTo(map);
+      const popup = new maplibregl.Popup({ offset: 18, className: 'twin-popup' });
+      const marker = new maplibregl.Marker({ element: el }).setLngLat([node.lng, node.lat]).setPopup(popup).addTo(map);
+      markers.set(node.id, { marker, el, popup });
     });
-  }, [telemetry, layers.aqi]);
+    return () => {
+      markers.forEach(({ marker }) => marker.remove());
+      markers.clear();
+    };
+  }, [layers.aqi, hasNodes]);
+
+  const whenLabel = hour ? formatHour(hour.time) : null;
+  useEffect(() => {
+    nodes.forEach((node) => {
+      const m = markersRef.current.get(node.id);
+      if (!m) return;
+      const band = aqiBand(node.aqi);
+      m.el.style.setProperty('--c', band.color);
+      m.el.textContent = node.aqi ?? '–';
+      m.el.setAttribute('aria-label', `${node.name}: AQI ${node.aqi ?? 'unknown'}, ${band.label}`);
+      m.popup.setHTML(
+        `<b>${escapeHtml(node.name)}</b>${whenLabel ? ` <small>· ${escapeHtml(whenLabel)}</small>` : ''}<br>` +
+          `<span class="dot" style="background:${band.color}"></span>US AQI ${node.aqi ?? 'n/a'} · ${escapeHtml(band.label)}` +
+          (node.pm25 != null
+            ? `<br><small>PM2.5 ${Math.round(node.pm25)} µg/m³ · PM10 ${Math.round(node.pm10)} µg/m³</small>`
+            : '')
+      );
+    });
+  }, [nodes, whenLabel, layers.aqi, hasNodes]);
 
   // Layer toggles
   useEffect(() => {
@@ -245,9 +309,8 @@ export default function App() {
 
   const toggle = (key) => setLayers((l) => ({ ...l, [key]: !l[key] }));
 
-  const weather = telemetry?.weather;
+  const nowTime = forecast?.hours[nowIndex]?.time;
   const wl = weatherLabel(weather?.weatherCode, weather?.isDay);
-  const nodes = telemetry?.aqiNodes ?? [];
   const valid = nodes.filter((n) => n.aqi != null);
   const avgAqi = valid.length ? Math.round(valid.reduce((s, n) => s + n.aqi, 0) / valid.length) : null;
   const avgBand = aqiBand(avgAqi);
@@ -260,6 +323,16 @@ export default function App() {
         <div className="loader">
           <div className="spinner" />
           <span>Loading the valley…</span>
+        </div>
+      )}
+
+      {hour && (
+        <div className="time-banner" role="status">
+          <span className={`tag ${hour.time > nowTime ? 'forecast' : 'past'}`}>
+            {hour.time > nowTime ? 'Forecast' : 'Past'}
+          </span>
+          {formatHour(hour.time)} · {relativeHours(hour.time, nowTime)}
+          <button onClick={() => pickHour(nowIndex)}>Back to live</button>
         </div>
       )}
 
@@ -292,16 +365,33 @@ export default function App() {
               <span className="cond-aqi" style={{ background: avgBand.color }}>{avgAqi ?? '–'}</span>
               <div>
                 <div className="cond-value small">{avgAqi != null ? avgBand.short ?? avgBand.label : 'AQI'}</div>
-                <div className="cond-label">Valley avg AQI</div>
+                <div className="cond-label">{hour ? 'Valley avg AQI' : 'Valley avg AQI now'}</div>
               </div>
             </div>
             {weather && (
               <div className="cond-meta">
-                Feels {Math.round(weather.apparentTemperature ?? weather.temperature)}° · Wind {Math.round(weather.windSpeed)} km/h
+                {weather.apparentTemperature != null && `Feels ${Math.round(weather.apparentTemperature)}° · `}Wind {Math.round(weather.windSpeed)} km/h
                 {weather.humidity != null && ` · Humidity ${weather.humidity}%`}
               </div>
             )}
           </section>
+
+          {forecast && (
+            <section>
+              <div className="label-row">
+                <h2>Air-quality timeline</h2>
+                <span className="muted small">past 24 h · next 48 h</span>
+              </div>
+              <Timeline
+                hours={forecast.hours}
+                nowIndex={nowIndex}
+                index={hourIndex ?? nowIndex}
+                onChange={pickHour}
+                playing={playing}
+                onTogglePlay={togglePlay}
+              />
+            </section>
+          )}
 
           <section>
             <div className="label-row">
@@ -325,9 +415,13 @@ export default function App() {
           <section>
             <div className="label-row">
               <h2>Air quality</h2>
-              <span className={`live ${live ? 'on' : ''}`}>
-                <i /> {live ? 'Live' : error ?? 'Connecting'}
-              </span>
+              {hour ? (
+                <button className="link" onClick={() => pickHour(nowIndex)}>Back to live</button>
+              ) : (
+                <span className={`live ${live ? 'on' : ''}`}>
+                  <i /> {live ? 'Live' : error ?? 'Connecting'}
+                </span>
+              )}
             </div>
             {nodes.length === 0 ? (
               <div className="muted">{error ? 'Could not load readings.' : 'Fetching readings…'}</div>

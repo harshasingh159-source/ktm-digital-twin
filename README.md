@@ -16,6 +16,9 @@ the valley's landmarks, with live weather and air quality streamed onto the map.
   Pulchowk, TIA Airport, Bhaktapur, Kirtipur, Budhanilkantha), shown as colour-coded markers.
   Click a marker for details, or click a row in the panel to fly there.
 - **Live weather**: current temperature, wind and conditions for Kathmandu.
+- **Air-quality timeline**: an hourly strip of valley-average US AQI from 24 hours ago to
+  48 hours ahead. Scrub or press play and the map markers, the station list and the weather
+  card all switch to that hour.
 - **Two data modes**: by default the browser polls Open-Meteo directly every 10 minutes, so
   the frontend deploys as a plain static site. Set `VITE_BACKEND_URL` to use the Node backend
   instead, which polls every 5 minutes and pushes to every open browser over Socket.IO.
@@ -82,5 +85,4 @@ vercel deploy --prod
 ## Roadmap
 
 - Ground-sensor readings (WAQI) alongside the model data
-- AQI heatmap layer and a 24-hour forecast slider
 - Traffic and transit layers

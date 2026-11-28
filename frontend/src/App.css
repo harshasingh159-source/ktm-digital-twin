@@ -180,3 +180,54 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .panel-body { padding: 0 14px 12px; }
   .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { bottom: 64px; }
 }
+
+/* Timeline */
+.small { font-size: 10.5px; }
+.timeline { padding: 10px; border-radius: 12px; background: var(--card); }
+.tl-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+.tl-time { font-size: 14px; font-weight: 700; }
+.tl-rel { margin-left: 6px; font-size: 11px; font-weight: 500; color: var(--muted); }
+.tl-sub { font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+.tl-sub b { color: var(--text); }
+.tl-buttons { display: flex; gap: 6px; align-items: center; }
+.tl-buttons .icon-btn { font-size: 11px; }
+.chip {
+  height: 28px; padding: 0 10px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--panel-border); background: var(--card); font-size: 11.5px; font-weight: 600;
+}
+.chip:hover:not(:disabled) { background: var(--card-hover); }
+.chip:disabled { opacity: 0.45; cursor: default; }
+.tl-chart { position: relative; height: 46px; }
+.tl-chart svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.tl-base { stroke: rgba(148, 163, 184, 0.3); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.tl-now { stroke: var(--text); stroke-width: 1; stroke-dasharray: 2 2; opacity: 0.6; vector-effect: non-scaling-stroke; }
+.tl-cursor { fill: none; stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.tl-chart input[type="range"] {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
+  opacity: 0; cursor: ew-resize; touch-action: pan-y;
+}
+.tl-chart:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+.tl-axis { position: relative; height: 14px; margin-top: 4px; font-size: 10px; color: var(--muted); }
+.tl-axis span { position: absolute; top: 0; }
+.tl-axis span:first-child { left: 0; }
+.tl-axis span:last-child { right: 0; }
+.tl-axis .tl-axis-now { transform: translateX(-50%); }
+
+/* Banner shown while viewing a past or forecast hour */
+.time-banner {
+  position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 9;
+  display: flex; align-items: center; gap: 10px;
+  padding: 7px 8px 7px 10px; border-radius: 99px; white-space: nowrap;
+  background: var(--panel); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--panel-border); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  font-size: 12.5px; font-weight: 600;
+}
+.time-banner .tag { padding: 2px 8px; border-radius: 99px; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; }
+.tag.forecast { background: rgba(56, 189, 248, 0.18); color: var(--accent); }
+.tag.past { background: rgba(148, 163, 184, 0.2); color: var(--muted); }
+.time-banner button {
+  border: 0; border-radius: 99px; padding: 4px 10px; cursor: pointer;
+  background: var(--accent-strong); color: #fff; font-size: 11.5px; font-weight: 700;
+}
+@media (min-width: 641px) and (max-width: 960px) { .time-banner { left: auto; right: 16px; transform: none; } }
+@media (max-width: 640px) { .time-banner { top: 10px; font-size: 11.5px; } }
